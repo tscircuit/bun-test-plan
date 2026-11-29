@@ -1,4 +1,5 @@
 import { writeFileSync, mkdirSync } from "fs"
+import { join } from "path"
 import { Glob } from "bun"
 import type { BunTestPlanConfig } from "./types"
 
@@ -17,6 +18,7 @@ export function generateTestPlans(config: BunTestPlanConfig, cwd: string) {
   // Track which files have been claimed
   const claimedFiles = new Set<string>()
   const nodePlans: string[][] = Array.from({ length: nodeCount }, () => [])
+  let assignedFileCount = 0
 
   // Process each glob pattern in order (first pattern claims files)
   for (let patternIdx = 0; patternIdx < globPatterns.length; patternIdx++) {
@@ -39,11 +41,12 @@ export function generateTestPlans(config: BunTestPlanConfig, cwd: string) {
     for (let idx = 0; idx < unclaimedMatches.length; idx++) {
       const file = unclaimedMatches[idx]
       if (!file) continue
-      const nodeIdx = idx % nodeCount
+      const nodeIdx = assignedFileCount % nodeCount
       const nodePlan = nodePlans[nodeIdx]
       if (nodePlan) {
         nodePlan.push(file)
         claimedFiles.add(file)
+        assignedFileCount++
       }
     }
   }
@@ -60,8 +63,8 @@ export function generateTestPlans(config: BunTestPlanConfig, cwd: string) {
   }
 
   // Create output directories
-  const testPlansDir = ".bun-test-plan/testplans"
-  const scriptsDir = ".bun-test-plan/scripts"
+  const testPlansDir = join(cwd, ".bun-test-plan", "testplans")
+  const scriptsDir = join(cwd, ".bun-test-plan", "scripts")
   mkdirSync(testPlansDir, { recursive: true })
   mkdirSync(scriptsDir, { recursive: true })
 
@@ -73,13 +76,13 @@ export function generateTestPlans(config: BunTestPlanConfig, cwd: string) {
     if (!nodePlan) continue
 
     // Write test plan file
-    const planFile = `${testPlansDir}/testplan${nodeNum}.txt`
+    const planFile = join(testPlansDir, `testplan${nodeNum}.txt`)
     const planContent = nodePlan.join("\n")
     writeFileSync(planFile, planContent, "utf8")
     console.log(`  ${planFile}: ${nodePlan.length} tests`)
 
     // Write run script
-    const scriptFile = `${scriptsDir}/run-tests-node${nodeNum}.sh`
+    const scriptFile = join(scriptsDir, `run-tests-node${nodeNum}.sh`)
     const scriptContent = generateRunScript(nodeNum)
     writeFileSync(scriptFile, scriptContent, { mode: 0o755 })
   }
@@ -116,15 +119,15 @@ fi
 mapfile -t test_files < "$TESTPLAN_FILE"
 
 if [ \${#test_files[@]} -eq 0 ]; then
-  echo "ERROR: No test files in plan"
-  exit 1
+  echo "No test files assigned to node ${nodeNum}; skipping."
+  exit 0
 fi
 
 echo "Running \${#test_files[@]} test files..."
 
 attempt=1
 while [ $attempt -le 4 ]; do
-  bun test \${test_files[@]} --timeout 300000
+  bun test "\${test_files[@]}" --timeout 300000
   code=$?
 
   if [ $code -eq 0 ]; then
